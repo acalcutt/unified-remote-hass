@@ -16,12 +16,17 @@ Architecture:
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.loader import async_get_integration
 
 from .client import REMOTE_MEDIA, UnifiedRemoteClient
 from .const import (
@@ -40,11 +45,27 @@ _LOGGER = logging.getLogger(__name__)
 
 WHEEL_DELTA = 120  # mirrors Windows WHEEL_DELTA; same unit used by UR
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# the Lovelace card ships inside the integration, so one HACS install brings both
+CARD_URL = "/unified_remote/unified-remote-card.js"
+CARD_FILE = Path(__file__).parent / "www" / "unified-remote-card.js"
+
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the WebSocket command once when the integration domain loads."""
+    """Register the WebSocket command and the card once when the integration domain loads."""
     hass.data.setdefault(DOMAIN, {})
     websocket_api.async_register_command(hass, ws_handle_command)
+
+    if await hass.async_add_executor_job(CARD_FILE.is_file):
+        version = (await async_get_integration(hass, DOMAIN)).version
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(CARD_FILE), True)]
+        )
+        # the version in the URL makes browsers fetch the new card after an update
+        add_extra_js_url(hass, f"{CARD_URL}?v={version}")
+    else:
+        _LOGGER.warning("Unified Remote card not found at %s", CARD_FILE)
     return True
 
 

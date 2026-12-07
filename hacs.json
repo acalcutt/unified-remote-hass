@@ -1,5 +1,6 @@
 {
-  "name": "Unified Remote for Home Assistant",
-  "filename": "unified-remote-card.js",
-  "render_readme": true
+  "name": "Unified Remote",
+  "content_in_root": false,
+  "render_readme": true,
+  "homeassistant": "2025.3.0"
 }

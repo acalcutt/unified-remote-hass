@@ -61,24 +61,14 @@ Modifications: replaced WebSocket backend routing for Unified Remote, added medi
 
 ### 1 — Install the HA integration
 
-Copy the `custom_components/unified_remote/` folder to your HA config directory:
+**With HACS (recommended):**
+1. In HACS, open **⋮ → Custom repositories**, add `https://github.com/acalcutt/unified-remote-hass` with type **Integration**.
+2. Search for **Unified Remote**, download it, and restart Home Assistant.
 
-```
-<HA config dir>/
-  custom_components/
-    unified_remote/
-      __init__.py
-      client.py
-      config_flow.py
-      const.py
-      media_player.py
-      manifest.json
-      strings.json
-      translations/
-        en.json
-```
+**By hand:** copy the `custom_components/unified_remote/` folder into `<HA config dir>/custom_components/`, then restart
+Home Assistant.
 
-Then restart Home Assistant.
+The Lovelace card comes with the integration: it registers itself, so there's no dashboard resource to add.
 
 ### 2 — Configure the integration
 
@@ -94,16 +84,14 @@ Go to **Settings → Devices & Services → Add Integration** and search for **U
 
 The integration will test the connection before saving.
 
-### 3 — Install the Lovelace card
+### 3 — The Lovelace card
 
-**Manual:**
-1. Build or download `dist/unified-remote-card.js`
-2. Copy to `config/www/unified-remote/unified-remote-card.js`
-3. Add a resource in **Settings → Dashboards → Resources**:  
-   `/local/unified-remote/unified-remote-card.js` (type: JavaScript module)
-4. Hard-refresh the browser
+Nothing to install: the integration serves the card and loads it on every dashboard. If you added
+`/local/unified-remote/unified-remote-card.js` as a resource before, remove it (**Settings → Dashboards → ⋮ →
+Resources**) and hard-refresh the browser.
 
-**Build from source:**
+**Build from source** (writes `dist/unified-remote-card.js` and the integration's copy in
+`custom_components/unified_remote/www/`):
 ```powershell
 cd path\to\unified-remote-hass
 npm install

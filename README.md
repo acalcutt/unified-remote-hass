@@ -174,3 +174,17 @@ Mouse, keyboard, media, and volume all use the **TCP** connection on port 9512 (
 | Volume Down | `volume_down` |
 | Mute | `volume_mute` |
 
+---
+
+## Releasing
+
+HACS offers this repository's GitHub releases as the versions to install, so every version needs one.
+
+1. Add each change under `## master` in [CHANGELOG.md](CHANGELOG.md) as it's made.
+2. **Actions → Create bump version PR → Run workflow**, picking patch, minor or major. It raises `version` in
+   `manifest.json`, turns `## master` into `## <version> - <date>` and opens a pull request.
+3. Merge it. **Release** tags `v<version>` and publishes the release, with that changelog section as the notes and
+   a zip of the integration attached.
+
+Pushing a `v*` tag yourself also makes its release. The bump workflow needs **Settings → Actions → General →
+Allow GitHub Actions to create and approve pull requests**.

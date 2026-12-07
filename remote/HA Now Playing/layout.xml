@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout onVolumeUp="volume_up" onVolumeDown="volume_down" color="#0383DC">
+	<row>
+		<label id="np_title" text="" />
+	</row>
+	<row>
+		<label id="np_artist" text="" />
+	</row>
+	<row>
+		<label id="np_app" text="" />
+		<label id="np_state" text="Starting…" />
+		<label id="np_time" text="" />
+	</row>
+	<row>
+		<button icon="previous" onTap="previous" />
+		<button icon="play" onTap="play" />
+		<button icon="pause" onTap="pause" />
+		<button icon="next" onTap="next" />
+	</row>
+	<row>
+		<button icon="stop" onTap="stop" />
+		<button icon="playpause" onTap="play_pause" />
+	</row>
+	<row>
+		<button icon="vdown" onTap="volume_down" />
+		<button icon="vmute" onTap="volume_mute" />
+		<button icon="vup" onTap="volume_up" />
+	</row>
+</layout>

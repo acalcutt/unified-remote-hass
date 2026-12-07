@@ -1,0 +1,7 @@
+meta.id: HomeAssistant.NowPlaying
+meta.name: HA Now Playing
+meta.author: unified-remote-hass
+meta.description: What Windows is playing (browsers, Spotify, most players), with real play and pause. Used by the Unified Remote integration for Home Assistant.
+meta.platform: windows
+meta.tags.category: media
+meta.friendly: now playing

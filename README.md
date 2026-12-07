@@ -84,6 +84,29 @@ Go to **Settings → Devices & Services → Add Integration** and search for **U
 
 The integration will test the connection before saving.
 
+### 2b — What's playing (optional, Windows)
+
+The standard Unified Remote media remote presses the media keys, so Home Assistant can't tell what's playing and
+Play and Pause are the same toggle. The **HA Now Playing** remote in [`remote/`](remote/) fixes that: on the PC it
+reads Windows' media sessions (what the volume flyout shows), so the entity reports playing or paused, the title,
+artist, app and position, and Play and Pause do exactly that. It covers anything that reports to Windows: Chrome,
+Edge and Firefox (Netflix, Crunchyroll, YouTube and other web players), Spotify, and most media apps. VLC 3 doesn't
+report to Windows, so for VLC it shows the file name from the window title and uses the media keys.
+
+On the PC with Unified Remote Server, from a copy of this repo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\remote\Install-HANowPlaying.ps1
+```
+
+That copies `remote\HA Now Playing` to `C:\ProgramData\Unified Remote\Remotes\Custom\` and reloads the server's
+remotes. Then reload the integration (**Settings → Devices & services → Unified Remote → ⋮ → Reload**); it looks for
+the remote each time it connects and uses the standard media remote when it isn't there.
+
+A small PowerShell helper runs in the background while the remote is loaded (about 100 MB, around 1% of a core) and
+stops 30 seconds after the remote goes away. It's started through Windows Script Host so no window appears; with
+Script Host turned off it starts with a brief console window instead.
+
 ### 3 — The Lovelace card
 
 Nothing to install: the integration serves the card and loads it on every dashboard. If you added

@@ -40,6 +40,8 @@ UR_MAX_BACKOFF     = 10.0
 WHEEL_DELTA        = 120    # same unit as Windows WHEEL_DELTA
 
 REMOTE_MEDIA = "Unified.Media"
+# our own remote (remote/HA Now Playing in the repo): reports what Windows is playing
+REMOTE_NOW_PLAYING = "HomeAssistant.NowPlaying"
 REMOTE_MOUSE = "Relmtech.Basic Input"
 
 
@@ -284,6 +286,55 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+# ── Reading server messages ─────────────────────────────────────────────────────
+
+def parse_message(payload: bytes) -> Optional[dict]:
+    """Decode a server message into a dict, or None if it uses a type we don't know.
+
+    Types: 0x00 end of map, 0x02 map, 0x06 list (entries keyed ""), 0x05 string,
+    0x03 int32, 0x04/0x08 one byte. Layout updates (Lua's layout.<id>.text = ...) arrive as
+    {"ID": remote, "Action": 5, "Layout": {"Controls": [{"ID": control, "Text": ...}]}}.
+    """
+    if payload[:2] != b"\x00\x01":
+        return None
+    try:
+        value, _ = _parse_map(payload, 2, False)
+    except (ValueError, IndexError, struct.error):
+        return None
+    return value
+
+
+def _parse_cstr(buf: bytes, i: int) -> tuple[str, int]:
+    end = buf.index(b"\x00", i)
+    return buf[i:end].decode("utf-8", "replace"), end + 1
+
+
+def _parse_map(buf: bytes, i: int, as_list: bool) -> tuple[Any, int]:
+    out: Any = [] if as_list else {}
+    while True:
+        kind = buf[i]
+        i += 1
+        if kind == 0x00:
+            return out, i
+        key, i = _parse_cstr(buf, i)
+        if kind == 0x02:
+            value, i = _parse_map(buf, i, False)
+        elif kind == 0x06:
+            value, i = _parse_map(buf, i, True)
+        elif kind == 0x05:
+            value, i = _parse_cstr(buf, i)
+        elif kind in (0x04, 0x08):
+            value, i = buf[i], i + 1
+        elif kind == 0x03:
+            value, i = struct.unpack(">i", buf[i:i + 4])[0], i + 4
+        else:
+            raise ValueError(f"unknown type {kind:#04x}")
+        if as_list:
+            out.append(value)
+        else:
+            out[key] = value
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  UnifiedRemoteClient
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -330,6 +381,9 @@ class UnifiedRemoteClient:
         self._ready        = threading.Event()
         self._wake         = threading.Event()  # cuts the reconnect wait short
         self._listeners: list[Callable[[bool], None]] = []
+        self._message_listeners: list[Callable[[dict], None]] = []
+        # whether the server has our HA Now Playing remote (checked at each connect)
+        self.now_playing = False
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -367,6 +421,14 @@ class UnifiedRemoteClient:
         Returns a function that removes it."""
         self._listeners.append(callback)
         return lambda: self._listeners.remove(callback) if callback in self._listeners else None
+
+    def add_message_listener(self, callback: Callable[[dict], None]) -> Callable[[], None]:
+        """Call callback(message) from the client thread for each server message we can decode.
+
+        Returns a function that removes it."""
+        self._message_listeners.append(callback)
+        return lambda: (self._message_listeners.remove(callback)
+                        if callback in self._message_listeners else None)
 
     def run_action(self, remote_id: str, button: str, wait: float = 0.0) -> bool:
         """Send a TCP Run action (media / volume).
@@ -514,6 +576,7 @@ class UnifiedRemoteClient:
         self._drain(timeout=0.5)
         self._send(_build_load_remote(self.source_id, REMOTE_MEDIA))
         self._drain(timeout=0.5)
+        self.now_playing = False
 
         # ── Open mouse/input remote + send UDP session association ─────────────
         if self._session_id:
@@ -528,6 +591,23 @@ class UnifiedRemoteClient:
                 "UR UDP session initialised — session=%s…", self._session_id[:8]
             )
 
+        # ── Open HA Now Playing last, so it's the remote the server updates ────
+        # The server answers with the remote's layout when it has it, and with
+        # nothing but a reply when it doesn't.
+        marker = b"\x05ID\x00" + REMOTE_NOW_PLAYING.encode() + b"\x00"
+        found = []
+        self._send(_build_open_remote(self.source_id, REMOTE_NOW_PLAYING))
+        self._send(_build_load_remote(self.source_id, REMOTE_NOW_PLAYING))
+        deadline = time.time() + 1.5
+        while not found and time.time() < deadline:
+            self._drain(timeout=0.3, on_frame=lambda f: found.append(1)
+                        if marker in f and b"\x02Layout\x00" in f else None)
+        self.now_playing = bool(found)
+        log.info(
+            "UR HA Now Playing remote %s",
+            "found" if self.now_playing else "not installed; using Unified.Media",
+        )
+
         log.info("UR handshake complete — source=%s", self.source_id)
         self._set_ready(True)
 
@@ -536,6 +616,7 @@ class UnifiedRemoteClient:
         # what it sends from piling up; nothing after the handshake is needed.
         sock.settimeout(1.0)
         last_ka = time.time()
+        buf = b""
         while self._running and self._ready.is_set():
             try:
                 data = sock.recv(65536)
@@ -547,6 +628,16 @@ class UnifiedRemoteClient:
                 raise ConnectionError(f"connection lost ({exc})") from exc
             if data == b"":
                 raise ConnectionError("server closed the connection")
+            if data:
+                buf += data
+                while len(buf) >= 4:
+                    length = struct.unpack(">I", buf[:4])[0]
+                    if length > 2_000_000:
+                        raise ConnectionError(f"bad message length {length}")
+                    if len(buf) < 4 + length:
+                        break
+                    self._dispatch(buf[4:4 + length])
+                    buf = buf[4 + length:]
             if time.time() - last_ka >= UR_KEEPALIVE_SECS:
                 if not self._send(_build_keepalive(self.source_id)):
                     raise ConnectionError("keep-alive failed")
@@ -603,16 +694,35 @@ class UnifiedRemoteClient:
                 return None
         return buf
 
-    def _drain(self, timeout: float = 0.5) -> None:
-        """Discard all incoming data for `timeout` seconds."""
+    def _drain(self, timeout: float = 0.5,
+               on_frame: Optional[Callable[[bytes], None]] = None) -> None:
+        """Read incoming messages for up to `timeout` seconds (until a quiet 0.1 s).
+
+        Each goes to on_frame, if given, and to the message listeners."""
         if self._sock is None:
             return
         self._sock.settimeout(0.1)
         deadline = time.time() + timeout
         while time.time() < deadline:
-            if self._recv() is None:
+            frame = self._recv()
+            if frame is None:
                 break
+            if on_frame:
+                on_frame(frame)
+            self._dispatch(frame)
         self._sock.settimeout(UR_READ_TIMEOUT)
+
+    def _dispatch(self, frame: bytes) -> None:
+        if not self._message_listeners:
+            return
+        message = parse_message(frame)
+        if message is None:
+            return
+        for callback in list(self._message_listeners):
+            try:
+                callback(message)
+            except Exception:
+                log.exception("UR message listener failed")
 
     def _close_sock(self) -> None:
         self._set_ready(False)

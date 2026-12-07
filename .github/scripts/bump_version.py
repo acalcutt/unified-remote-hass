@@ -76,21 +76,22 @@ changelog, changelog_bom, changelog_nl = read_text(changelog_path)
 if '## master' not in changelog:
     raise RuntimeError("CHANGELOG.md has no '## master' section to release")
 
+PLACEHOLDER = '_...Add new stuff here..._'
+
+# the new "## master" keeps the old one's layout: its ### headings (if any) and bullet character
+old_master = re.search(r'^## master\n(.*?)(?=^## |\Z)', changelog, re.M | re.S).group(1)
+headings = re.findall(r'^### [^\n]+$', old_master, re.M)
+bullet = (re.search(r'^([-*]) ', old_master, re.M) or re.match('(-)', '-')).group(1)
+if headings:
+    master_section = '## master\n' + ''.join(f'{h}\n{bullet} {PLACEHOLDER}\n\n' for h in headings)
+else:
+    master_section = f'## master\n\n{bullet} {PLACEHOLDER}\n\n'
+
 today = datetime.date.today().isoformat()
 changelog = changelog.replace('## master', f'## {new_version} - {today}', 1)
-changelog = changelog.replace('- _...Add new stuff here..._\n', '')
+changelog = re.sub(r'^[-*] ' + re.escape(PLACEHOLDER) + r'\n', '', changelog, flags=re.M)
 # a heading left with nothing under it
 changelog = re.sub(r'^### [^\n]+\n(?=\n|### |## )', '', changelog, flags=re.M)
-master_section = '\n'.join([
-    '## master',
-    '### ✨ Features and improvements',
-    '- _...Add new stuff here..._',
-    '',
-    '### 🐞 Bug fixes',
-    '- _...Add new stuff here..._',
-    '',
-    '',
-])
 title_match = re.match(r'^(# .+?\n\n)', changelog)
 title, rest = (title_match.group(1), changelog[len(title_match.group(1)):]) if title_match else ('# Changelog\n\n', changelog)
 write_text(changelog_path, title + master_section + rest.lstrip('\n'), changelog_bom, changelog_nl)

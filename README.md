@@ -186,5 +186,5 @@ HACS offers this repository's GitHub releases as the versions to install, so eve
 3. Merge it. **Release** tags `v<version>` and publishes the release, with that changelog section as the notes and
    a zip of the integration attached.
 
-Pushing a `v*` tag yourself also makes its release. The bump workflow needs **Settings → Actions → General →
+Nobody pushes tags by hand: the release workflow makes them. The bump workflow needs **Settings → Actions → General →
 Allow GitHub Actions to create and approve pull requests**.

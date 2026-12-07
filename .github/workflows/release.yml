@@ -1,16 +1,14 @@
 name: Release
 
-# Makes the GitHub release that HACS offers as a version (a tag alone isn't one: HACS reads release objects).
-# - A push to main releases the version in the integration's manifest.json if it has no release yet; merging a
-#   "Create bump version PR" pull request is the usual way.
-# - Pushing a v* tag releases that tag, as does running this workflow.
-# Either way the notes are CHANGELOG.md's "## <version>" or "## <version> - <date>" section, and a zip of the
-# integration is attached for installing by hand. An existing release is left alone, so re-runs are safe.
+# Makes the tag and the GitHub release for each version; HACS offers releases as versions (a tag alone isn't one).
+# On a push to main, the version in the integration's manifest.json is released if it has no release yet: merging a
+# "Create bump version PR" pull request is how a version gets there. Tag v<version> on that commit, notes from
+# CHANGELOG.md's "## <version>" or "## <version> - <date>" section, a zip of the integration attached. Nobody pushes
+# tags by hand. An existing release is left alone, so re-runs (Run workflow) are safe.
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -29,15 +27,7 @@ jobs:
         run: |
           MANIFEST=$(ls custom_components/*/manifest.json)
           DOMAIN=$(basename "$(dirname "$MANIFEST")")
-          MANIFEST_VERSION=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$MANIFEST")
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            if [ "$VERSION" != "$MANIFEST_VERSION" ]; then
-              echo "::warning title=Version mismatch::tag $GITHUB_REF_NAME, but manifest.json says $MANIFEST_VERSION"
-            fi
-          else
-            VERSION="$MANIFEST_VERSION"
-          fi
+          VERSION=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$MANIFEST")
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/${{ github.repository }}/releases/tags/v${VERSION}")
           echo "domain=$DOMAIN" >> "$GITHUB_OUTPUT"

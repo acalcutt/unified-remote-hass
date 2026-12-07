@@ -12,6 +12,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -19,6 +20,9 @@ from .client import REMOTE_MEDIA, UnifiedRemoteClient
 from .const import DOMAIN, CONF_UR_HOST, CONF_NAME
 
 _LOGGER = logging.getLogger(__name__)
+
+# how long a command waits for the client to reconnect before it fails
+COMMAND_CONNECT_WAIT = 5.0
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -37,6 +41,10 @@ class UnifiedRemoteMediaPlayer(MediaPlayerEntity):
     _attr_has_entity_name = True
     _attr_name = None  # Use device name
     _attr_device_class = MediaPlayerDeviceClass.SPEAKER
+    # the client reports connection changes itself
+    _attr_should_poll = False
+    # Unified Remote can't report playing/paused, so the UI shows both buttons
+    _attr_assumed_state = True
     _attr_supported_features = (
         MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE
@@ -66,17 +74,24 @@ class UnifiedRemoteMediaPlayer(MediaPlayerEntity):
         we'll just show it as PLAYING when connected so that all UI controls (like
         previous/next track) are fully visible in the Home Assistant dashboard.
         """
-        if getattr(self._client, "is_connected", lambda: False)():
+        if self._client.is_connected():
             return MediaPlayerState.PLAYING
         return MediaPlayerState.OFF
 
+    async def async_added_to_hass(self) -> None:
+        """Update the state as soon as the connection comes or goes."""
+        self.async_on_remove(
+            self._client.add_listener(lambda connected: self.schedule_update_ha_state())
+        )
+
     def _execute_command(self, button: str) -> None:
-        """Send a button command to the Unified.Media remote."""
-        if not getattr(self._client, "is_connected", lambda: False)():
-            _LOGGER.warning("Unified Remote not connected, cannot send %s", button)
-            return
-        
-        self._client.run_action(REMOTE_MEDIA, button)
+        """Send a button command to the Unified.Media remote.
+
+        Raises when it can't be sent, so a voice assistant or automation hears that it failed."""
+        if not self._client.run_action(REMOTE_MEDIA, button, wait=COMMAND_CONNECT_WAIT):
+            raise HomeAssistantError(
+                f"Couldn't send {button} to the Unified Remote server at {self._client.host}: not connected"
+            )
 
     def media_play(self) -> None:
         """Send play command."""

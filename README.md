@@ -41,7 +41,7 @@ Modifications: replaced WebSocket backend routing for Unified Remote, added medi
 - **Two-finger swipe** → scroll (vertical or horizontal)  
 - **Media bar** — ⏮ Previous / ⏯ Play-Pause / ⏹ Stop / ⏭ Next (via Unified Remote)  
 - **Volume** — Up / Down / Mute (via Unified Remote)  
-- **Home Assistant Media Player** — In addition to the card, the integration automatically creates a native `media_player` entity (e.g. `media_player.living_room_pc`) that you can control via standard HA automations, node-RED, or voice assistants like Alexa and Google Home (exposes Play, Pause, Next, Previous, Volume Up, Volume Down).
+- **Home Assistant Media Player** — In addition to the card, the integration automatically creates a native `media_player` entity (e.g. `media_player.living_room_pc`) that you can control via standard HA automations, node-RED, or voice assistants like Alexa, Google Home and HA's own Assist (exposes Play, Pause, Stop, Next, Previous, Volume Up, Volume Down, Mute). A command reconnects first if the connection has dropped, and fails with an error if the server still can't be reached, so a voice assistant says it didn't work instead of claiming it did. The entity is `off` while the server is unreachable.
 - **Keyboard panel** — text input, arrow keys, Tab/Esc/Del/Home/End/PgUp/PgDn, Ctrl+Alt+Del  
 - **Speed multipliers** × 2 / × 3 / × 4  
 - **Lock mode** — disables touch so you can scroll the HA page normally  

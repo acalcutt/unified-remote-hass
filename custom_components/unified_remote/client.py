@@ -26,7 +26,7 @@ import struct
 import threading
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ UR_TCP_PORT        = 9512
 UR_KEEPALIVE_SECS  = 55
 UR_CONNECT_TIMEOUT = 5.0
 UR_READ_TIMEOUT    = 5.0
+UR_MAX_BACKOFF     = 10.0
 WHEEL_DELTA        = 120    # same unit as Windows WHEEL_DELTA
 
 REMOTE_MEDIA = "Unified.Media"
@@ -327,6 +328,8 @@ class UnifiedRemoteClient:
         self._running      = False
         self._thread: Optional[threading.Thread] = None
         self._ready        = threading.Event()
+        self._wake         = threading.Event()  # cuts the reconnect wait short
+        self._listeners: list[Callable[[bool], None]] = []
 
     # ── Public API ─────────────────────────────────────────────────────────────
 
@@ -341,6 +344,7 @@ class UnifiedRemoteClient:
     def stop(self) -> None:
         """Stop the client; blocks up to 3 s waiting for the thread."""
         self._running = False
+        self._wake.set()
         self._close_sock()
         udp, self._udp_sock = self._udp_sock, None
         if udp:
@@ -357,9 +361,25 @@ class UnifiedRemoteClient:
     def wait_ready(self, timeout: float = 10.0) -> bool:
         return self._ready.wait(timeout)
 
-    def run_action(self, remote_id: str, button: str) -> None:
-        """Send a TCP Run action (media / volume). Fire-and-forget."""
-        self._send(_build_run_action(self.source_id, remote_id, button))
+    def add_listener(self, callback: Callable[[bool], None]) -> Callable[[], None]:
+        """Call callback(connected) from the client thread when the connection comes or goes.
+
+        Returns a function that removes it."""
+        self._listeners.append(callback)
+        return lambda: self._listeners.remove(callback) if callback in self._listeners else None
+
+    def run_action(self, remote_id: str, button: str, wait: float = 0.0) -> bool:
+        """Send a TCP Run action (media / volume).
+
+        wait: when not connected, reconnect now and wait up to this many seconds.
+        Returns whether the action was sent."""
+        if not self._ready.is_set():
+            if wait <= 0:
+                return False
+            self._wake.set()
+            if not self._ready.wait(wait):
+                return False
+        return self._send(_build_run_action(self.source_id, remote_id, button))
 
     def run_mouse_action(self, name: str, params: list) -> None:
         """
@@ -418,19 +438,42 @@ class UnifiedRemoteClient:
                 log.warning(
                     "UR connection error: %s — retrying in %.0f s", exc, backoff
                 )
+            finally:
+                self._close_sock()
             if not self._running:
                 break
-            time.sleep(backoff)
-            backoff = min(backoff * 1.5, 30.0)
+            # a command waiting to be sent sets _wake to retry at once
+            self._wake.wait(backoff)
+            self._wake.clear()
+            backoff = min(backoff * 1.5, UR_MAX_BACKOFF)
+
+    def _set_ready(self, ready: bool) -> None:
+        if ready == self._ready.is_set():
+            return
+        if ready:
+            self._ready.set()
+        else:
+            self._ready.clear()
+        for callback in list(self._listeners):
+            try:
+                callback(ready)
+            except Exception:
+                log.exception("UR connection listener failed")
 
     def _connect_and_run(self) -> None:
-        self._ready.clear()
+        self._set_ready(False)
         self._session_id = ""
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(UR_CONNECT_TIMEOUT)
         sock.connect((self.host, self.port))
         sock.settimeout(UR_READ_TIMEOUT)
+        # notice a server that went away without closing (a sleeping PC) in about 35 s
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 20), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3),
+                            ("TCP_USER_TIMEOUT", 15000)):
+            if hasattr(socket, name):
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
         with self._lock:
             self._sock = sock
@@ -486,29 +529,43 @@ class UnifiedRemoteClient:
             )
 
         log.info("UR handshake complete — source=%s", self.source_id)
-        self._ready.set()
+        self._set_ready(True)
 
-        # ── Keep-alive loop ────────────────────────────────────────────────────
+        # ── Read and keep-alive loop ───────────────────────────────────────────
+        # Reading notices at once when the server closes the connection, and keeps
+        # what it sends from piling up; nothing after the handshake is needed.
+        sock.settimeout(1.0)
         last_ka = time.time()
-        while self._running:
-            if not self._ready.is_set():
-                break
-            time.sleep(1.0)
+        while self._running and self._ready.is_set():
+            try:
+                data = sock.recv(65536)
+            except socket.timeout:
+                data = None
+            except OSError as exc:
+                if not self._running or not self._ready.is_set():
+                    break
+                raise ConnectionError(f"connection lost ({exc})") from exc
+            if data == b"":
+                raise ConnectionError("server closed the connection")
             if time.time() - last_ka >= UR_KEEPALIVE_SECS:
-                self._send(_build_keepalive(self.source_id))
+                if not self._send(_build_keepalive(self.source_id)):
+                    raise ConnectionError("keep-alive failed")
                 last_ka = time.time()
 
-    def _send(self, data: bytes) -> None:
+    def _send(self, data: bytes) -> bool:
         log.debug("Sending TCP packet (%d bytes): %s", len(data), data.hex())
         with self._lock:
             sock = self._sock
         if sock is None:
-            return
+            return False
         try:
             sock.sendall(data)
+            return True
         except Exception as exc:
-            log.debug("UR TCP send error: %s", exc)
+            log.warning("UR TCP send failed (%s); reconnecting", exc)
             self._close_sock()
+            self._wake.set()
+            return False
 
     def _send_udp(self, data: bytes) -> None:
         log.debug("Sending UDP packet (%d bytes): %s", len(data), data.hex())
@@ -558,7 +615,7 @@ class UnifiedRemoteClient:
         self._sock.settimeout(UR_READ_TIMEOUT)
 
     def _close_sock(self) -> None:
-        self._ready.clear()
+        self._set_ready(False)
         with self._lock:
             sock, self._sock = self._sock, None
         if sock:
